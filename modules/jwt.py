@@ -1,5 +1,6 @@
 import datetime
 import sys
+import time
 import weakref
 import logging
 import json
@@ -18,6 +19,8 @@ HEADLESS = config.HEADLESS
 _jwt_file = config.JWT_TOKEN
 _jwt_cache = None
 _jwt_lock = Lock()
+# After a failed login, don't launch the browser again until this monotonic time.
+_jwt_retry_after = 0.0
 
 
 class Chromium(object):
@@ -219,7 +222,7 @@ def get_jwt() -> str:
     Thread-safe JWT retrieval function.
     Caches the JWT to avoid multiple retrievals.
     """
-    global _jwt_cache
+    global _jwt_cache, _jwt_retry_after
     
     with _jwt_lock:
         if _jwt_cache is not None:
@@ -233,8 +236,22 @@ def get_jwt() -> str:
                     logger.debug("Loaded JWT from cache file")
                     return _jwt_cache
         
+        # Back off after a failed login so a broken flow doesn't launch a browser
+        # for every pending issue on every downloader cycle. Alerting is left to
+        # the existing page-key failure counter, which still sees these errors.
+        remaining = _jwt_retry_after - time.monotonic()
+        if remaining > 0:
+            raise RuntimeError(f"JWT login backing off after a failure; next attempt in {remaining:.0f}s")
+
         logger.info("Retrieving new JWT...")
-        _jwt_cache, _ = _get_jwt_logic()
+        try:
+            _jwt_cache, _ = _get_jwt_logic()
+        except BaseException:
+            # BaseException: the known-bad paths in _get_jwt_logic call sys.exit().
+            _jwt_retry_after = time.monotonic() + config.JWT_FAILURE_COOLDOWN
+            logger.error(f"JWT login failed; backing off for {config.JWT_FAILURE_COOLDOWN}s")
+            raise
+        _jwt_retry_after = 0.0
 
         # save to file
         with open(_jwt_file, "w") as f:

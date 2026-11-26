@@ -79,6 +79,8 @@ HEADLESS: bool = _get_bool("HEADLESS", True)
 # Network / watchdog
 REQUEST_TIMEOUT: int = _get_int("REQUEST_TIMEOUT", 30) or 30
 HEARTBEAT_TIMEOUT: int = _get_int("HEARTBEAT_TIMEOUT", 600) or 600
+# Seconds to wait before retrying the browser login after it fails.
+JWT_FAILURE_COOLDOWN: int = _get_int("JWT_FAILURE_COOLDOWN", 900) or 900
 
 __all__ = [
     "LOG_LEVEL",
@@ -111,5 +113,6 @@ __all__ = [
     "CHROMIUM_TIMEOUT",
     "HEADLESS",
     "REQUEST_TIMEOUT",
+    "JWT_FAILURE_COOLDOWN",
     "HEARTBEAT_TIMEOUT",
 ]
