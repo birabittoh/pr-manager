@@ -81,6 +81,8 @@ REQUEST_TIMEOUT: int = _get_int("REQUEST_TIMEOUT", 30) or 30
 HEARTBEAT_TIMEOUT: int = _get_int("HEARTBEAT_TIMEOUT", 600) or 600
 # Seconds to wait before retrying the browser login after it fails.
 JWT_FAILURE_COOLDOWN: int = _get_int("JWT_FAILURE_COOLDOWN", 900) or 900
+# Minimum seconds between JWT refreshes triggered by a 403 (e.g. renewed MLOL card).
+JWT_FORBIDDEN_REFRESH_COOLDOWN: int = _get_int("JWT_FORBIDDEN_REFRESH_COOLDOWN", 1800) or 1800
 
 __all__ = [
     "LOG_LEVEL",
@@ -114,5 +116,6 @@ __all__ = [
     "HEADLESS",
     "REQUEST_TIMEOUT",
     "JWT_FAILURE_COOLDOWN",
+    "JWT_FORBIDDEN_REFRESH_COOLDOWN",
     "HEARTBEAT_TIMEOUT",
 ]

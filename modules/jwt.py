@@ -21,6 +21,9 @@ _jwt_cache = None
 _jwt_lock = Lock()
 # After a failed login, don't launch the browser again until this monotonic time.
 _jwt_retry_after = 0.0
+# A 403 can mean the library card behind the JWT expired (the token itself still looks valid),
+# but also a genuinely forbidden issue. Re-login on 403 at most once per cooldown.
+_last_forbidden_refresh = float("-inf")
 
 
 class Chromium(object):
@@ -273,16 +276,31 @@ def invalidate_jwt():
         logger.info("JWT cache invalidated")
 
 
+def _should_refresh_on_forbidden() -> bool:
+    """True if a 403 may trigger a JWT refresh now (rate-limited, thread-safe)."""
+    global _last_forbidden_refresh
+    with _jwt_lock:
+        now = time.monotonic()
+        if now - _last_forbidden_refresh < config.JWT_FORBIDDEN_REFRESH_COOLDOWN:
+            return False
+        _last_forbidden_refresh = now
+        return True
+
+
 def authorized_request(url: str, params: dict[str,str]) -> requests.Response:
-    """Make an authorized GET request with JWT, invalidate on 401"""
+    """Make an authorized GET request with JWT.
+
+    Invalidates the JWT and retries once on 401 (expired token) and, rate-limited,
+    on 403 (e.g. the MLOL card behind a still-valid token expired and was renewed).
+    """
     jwt = get_jwt()
     headers = {
         "Authorization": f"Bearer {jwt}",
     }
     timeout = (config.REQUEST_TIMEOUT, config.REQUEST_TIMEOUT)
     response = requests.get(url, headers=headers, params=params, timeout=timeout)
-    if response.status_code == 401:
-        logger.info("JWT expired, obtaining a new one...")
+    if response.status_code == 401 or (response.status_code == 403 and _should_refresh_on_forbidden()):
+        logger.info(f"Got {response.status_code}, JWT expired or revoked: obtaining a new one...")
         invalidate_jwt()
         jwt = get_jwt()
         headers["Authorization"] = f"Bearer {jwt}"
