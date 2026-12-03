@@ -4,7 +4,7 @@ from threading import Lock
 
 import requests
 
-from modules import config
+from modules import config, settings
 
 logger = logging.getLogger(__name__)
 
@@ -17,7 +17,7 @@ _last_sent: dict[str, float] = {}
 
 def is_enabled() -> bool:
     """Admin notifications are enabled when both a bot token and chat id are set."""
-    return bool(config.TELEGRAM_BOT_TOKEN and config.TELEGRAM_CHAT_ID)
+    return bool(settings.telegram_bot_token() and settings.telegram_chat_id())
 
 
 def _should_send(dedupe_key: str) -> bool:
@@ -47,14 +47,14 @@ def notify_admin(message: str, dedupe_key: str | None = None) -> None:
         return
 
     payload: dict[str, object] = {
-        "chat_id": config.TELEGRAM_CHAT_ID,
+        "chat_id": settings.telegram_chat_id(),
         "text": f"{MESSAGE_PREFIX}\n\n{message}",
         "disable_web_page_preview": True,
     }
     if config.TELEGRAM_THREAD_ID is not None:
         payload["message_thread_id"] = config.TELEGRAM_THREAD_ID
 
-    url = TELEGRAM_API_URL.format(token=config.TELEGRAM_BOT_TOKEN)
+    url = TELEGRAM_API_URL.format(token=settings.telegram_bot_token())
 
     try:
         response = requests.post(

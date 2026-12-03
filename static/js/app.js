@@ -33,7 +33,7 @@ function toggleSidebar(show) {
 
 function showSection(sectionId) {
     // Update navigation
-    const navItems = ['workflows', 'publications', 'logs'];
+    const navItems = ['workflows', 'publications', 'logs', 'settings'];
     navItems.forEach(item => {
         const btn = document.getElementById(`nav-${item}`);
         if (!btn) return;
@@ -55,15 +55,17 @@ function showSection(sectionId) {
     document.getElementById('section-workflows').classList.add('hidden');
     document.getElementById('section-publications').classList.add('hidden');
     document.getElementById('section-logs').classList.add('hidden');
+    document.getElementById('section-settings').classList.add('hidden');
     document.getElementById(`section-${sectionId}`).classList.remove('hidden');
 
     // Update title
-    const titles = { workflows: 'Workflows', publications: 'Publications', logs: 'Logs' };
+    const titles = { workflows: 'Workflows', publications: 'Publications', logs: 'Logs', settings: 'Settings' };
     document.getElementById('section-title').textContent = titles[sectionId] || sectionId.charAt(0).toUpperCase() + sectionId.slice(1);
 
     if (sectionId === 'workflows') loadWorkflow(currentPage, document.getElementById('workflowSearch').value);
     if (sectionId === 'publications') loadPublications();
     if (sectionId === 'logs') loadLogs();
+    if (sectionId === 'settings') loadSettings();
 
     // Close sidebar on mobile
     if (window.innerWidth < 1024) toggleSidebar(false);
@@ -71,7 +73,9 @@ function showSection(sectionId) {
 
 function refreshCurrentSection() {
     const isWorkflows = !document.getElementById('section-workflows').classList.contains('hidden');
+    const isSettings = !document.getElementById('section-settings').classList.contains('hidden');
     if (isWorkflows) loadWorkflow(currentPage, document.getElementById('workflowSearch').value);
+    else if (isSettings) loadSettings();
     else loadPublications();
 
     checkHealth();
@@ -726,6 +730,180 @@ function parsePublicationDate(keyStr) {
     const month = dateStr.slice(4, 6);
     const day = dateStr.slice(6, 8);
     return `${day}/${month}/${year}`;
+}
+
+// Settings
+let mlolCredentials = [];
+
+function escapeHtml(value) {
+    const div = document.createElement('div');
+    div.textContent = value == null ? '' : String(value);
+    return div.innerHTML;
+}
+
+async function apiJson(url, options = {}) {
+    const res = await fetch(url, {
+        headers: { 'Content-Type': 'application/json' },
+        ...options,
+    });
+    if (!res.ok) {
+        let detail = `Request failed (${res.status})`;
+        try { detail = (await res.json()).detail || detail; } catch (e) { /* not JSON */ }
+        throw new Error(detail);
+    }
+    return res.json();
+}
+
+// "YYYYMMDD" <-> "YYYY-MM-DD" (the date input format)
+const compactToIsoDate = s => (s && s.length === 8) ? `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}` : '';
+const isoToCompactDate = s => (s || '').replace(/-/g, '');
+
+const TELEGRAM_PLAIN_KEYS = ['TELEGRAM_API_ID', 'TELEGRAM_CHANNEL', 'TELEGRAM_CHAT_ID'];
+const TELEGRAM_SECRET_KEYS = ['TELEGRAM_API_HASH', 'TELEGRAM_BOT_TOKEN'];
+
+async function loadSettings() {
+    try {
+        const data = await apiJson('/api/settings');
+        const v = data.values;
+        TELEGRAM_PLAIN_KEYS.forEach(k => { document.getElementById(`set-${k}`).value = v[k] || ''; });
+        TELEGRAM_SECRET_KEYS.forEach(k => {
+            const input = document.getElementById(`set-${k}`);
+            input.value = '';
+            input.placeholder = data.secrets[k] ? '•••••••• (set — leave blank to keep)' : 'Not set';
+        });
+        document.getElementById('set-THRESHOLD_DATE').value = compactToIsoDate(v.THRESHOLD_DATE);
+        document.getElementById('set-SCHEDULER_TIME').value = v.SCHEDULER_TIME || '';
+        document.getElementById('set-MIN_SCALE').value = v.MIN_SCALE || '';
+        window.defaultMlolWebsite = data.default_mlol_website;
+    } catch (error) {
+        console.error('Error loading settings:', error);
+    }
+    await loadMlolCredentials();
+}
+
+async function saveSettings(event, group) {
+    event.preventDefault();
+    const values = {};
+    if (group === 'telegram') {
+        [...TELEGRAM_PLAIN_KEYS, ...TELEGRAM_SECRET_KEYS].forEach(k => {
+            values[k] = document.getElementById(`set-${k}`).value;
+        });
+    } else {
+        values.THRESHOLD_DATE = isoToCompactDate(document.getElementById('set-THRESHOLD_DATE').value);
+        values.SCHEDULER_TIME = document.getElementById('set-SCHEDULER_TIME').value;
+        values.MIN_SCALE = document.getElementById('set-MIN_SCALE').value;
+    }
+    try {
+        await apiJson('/api/settings', { method: 'PUT', body: JSON.stringify({ values }) });
+        await loadSettings();
+        checkHealth();
+        await showAlert('Settings saved.', 'Settings');
+    } catch (error) {
+        await showAlert(error.message, 'Could not save');
+    }
+}
+
+async function loadMlolCredentials() {
+    try {
+        mlolCredentials = await apiJson('/api/mlol-credentials');
+    } catch (error) {
+        console.error('Error loading MLOL credentials:', error);
+        return;
+    }
+    const list = document.getElementById('mlolCredentialsList');
+    list.innerHTML = '';
+    document.getElementById('mlolCredentialsEmpty').classList.toggle('hidden', mlolCredentials.length > 0);
+
+    const iconBtn = 'px-2 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded text-xs disabled:opacity-30 disabled:hover:bg-slate-800';
+    mlolCredentials.forEach((c, i) => {
+        const badge = c.invalid
+            ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-red-900/30 text-red-400">Invalid</span>'
+            : '<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-900/30 text-emerald-400">Active</span>';
+        const detail = c.invalid
+            ? `${escapeHtml(c.invalid_reason || 'Rejected')}${c.invalidated_at ? ' · ' + new Date(c.invalidated_at).toLocaleString() : ''}`
+            : (c.last_success_at ? `Last successful login ${new Date(c.last_success_at).toLocaleString()}` : 'Not used yet');
+        const li = document.createElement('li');
+        li.className = `px-6 py-4 flex flex-wrap items-center gap-3 ${c.invalid ? 'opacity-80' : ''}`;
+        li.innerHTML = `
+            <span class="text-xs text-slate-500 w-5">${i + 1}.</span>
+            <div class="flex-1 min-w-[12rem]">
+                <div class="flex items-center gap-2">
+                    <span class="text-sm font-medium text-white">${escapeHtml(c.username)}</span>${badge}
+                </div>
+                <p class="text-xs text-slate-500 font-mono truncate">${escapeHtml(c.website)}</p>
+                <p class="text-xs ${c.invalid ? 'text-red-400/80' : 'text-slate-500'}">${detail}</p>
+            </div>
+            <div class="flex items-center gap-1">
+                <button class="${iconBtn}" title="Move up" ${i === 0 ? 'disabled' : ''} onclick="moveMlolCredential(${c.id}, 'up')">↑</button>
+                <button class="${iconBtn}" title="Move down" ${i === mlolCredentials.length - 1 ? 'disabled' : ''} onclick="moveMlolCredential(${c.id}, 'down')">↓</button>
+                <button class="${iconBtn}" onclick="showMlolCredentialForm(${c.id})">Edit</button>
+                <button class="${iconBtn}" onclick="setMlolCredentialInvalid(${c.id}, ${!c.invalid})">${c.invalid ? 'Re-enable' : 'Disable'}</button>
+                <button class="px-2 py-1 bg-red-900/20 hover:bg-red-900/40 text-red-500 rounded text-xs" onclick="deleteMlolCredential(${c.id})">Delete</button>
+            </div>`;
+        list.appendChild(li);
+    });
+}
+
+function showMlolCredentialForm(id = null) {
+    const cred = id == null ? null : mlolCredentials.find(c => c.id === id);
+    document.getElementById('mlolModalTitle').textContent = cred ? 'Edit MLOL credential' : 'Add MLOL credential';
+    document.getElementById('mlolCredId').value = cred ? cred.id : '';
+    document.getElementById('mlolWebsite').value = cred ? cred.website : (window.defaultMlolWebsite || '');
+    document.getElementById('mlolUsername').value = cred ? cred.username : '';
+    const pwd = document.getElementById('mlolPassword');
+    pwd.value = '';
+    pwd.required = !cred;
+    document.getElementById('mlolPasswordHint').classList.toggle('hidden', !cred);
+    openModal('modal-mlol-credential');
+}
+
+async function saveMlolCredential(event) {
+    event.preventDefault();
+    const id = document.getElementById('mlolCredId').value;
+    const body = {
+        website: document.getElementById('mlolWebsite').value,
+        username: document.getElementById('mlolUsername').value,
+        password: document.getElementById('mlolPassword').value,
+    };
+    try {
+        await apiJson(id ? `/api/mlol-credentials/${id}` : '/api/mlol-credentials', {
+            method: id ? 'PATCH' : 'POST',
+            body: JSON.stringify(body),
+        });
+        closeModal('modal-mlol-credential');
+        await loadMlolCredentials();
+    } catch (error) {
+        await showAlert(error.message, 'Could not save');
+    }
+}
+
+async function moveMlolCredential(id, direction) {
+    try {
+        await apiJson(`/api/mlol-credentials/${id}/move`, { method: 'POST', body: JSON.stringify({ direction }) });
+        await loadMlolCredentials();
+    } catch (error) {
+        await showAlert(error.message);
+    }
+}
+
+async function setMlolCredentialInvalid(id, invalid) {
+    try {
+        await apiJson(`/api/mlol-credentials/${id}`, { method: 'PATCH', body: JSON.stringify({ invalid }) });
+        await loadMlolCredentials();
+    } catch (error) {
+        await showAlert(error.message);
+    }
+}
+
+async function deleteMlolCredential(id) {
+    const cred = mlolCredentials.find(c => c.id === id);
+    if (!await showConfirm(`Delete the credential for ${cred ? cred.username : 'this account'}?`)) return;
+    try {
+        await apiJson(`/api/mlol-credentials/${id}`, { method: 'DELETE' });
+        await loadMlolCredentials();
+    } catch (error) {
+        await showAlert(error.message);
+    }
 }
 
 // Initialize

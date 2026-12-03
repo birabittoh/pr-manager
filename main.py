@@ -19,6 +19,10 @@ logger = logging.getLogger(__name__)
 from modules.database import init_db
 init_db()
 
+# Import values still living in .env into the database (first start only)
+from modules import settings
+settings.seed_from_env()
+
 # Import threads
 from threads.scheduler import SchedulerThread
 from threads.downloader import DownloaderThread

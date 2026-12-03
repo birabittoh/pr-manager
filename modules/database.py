@@ -41,9 +41,27 @@ class FileWorkflow(BaseModel):
             (('publication_name', 'key'), True),
         )
 
+class Setting(BaseModel):
+    """Runtime-editable setting (key/value). Managed through modules.settings."""
+    key = CharField(primary_key=True)
+    value = CharField(null=True)
+    updated_at = DateTimeField(default=datetime.now)
+
+class MlolCredential(BaseModel):
+    """MLOL library card. Tried in ascending `position`; skipped once `invalid`."""
+    website = CharField()
+    username = CharField()
+    password = CharField()
+    position = IntegerField(default=0)
+    invalid = BooleanField(default=False)
+    invalid_reason = CharField(null=True)
+    invalidated_at = DateTimeField(null=True)
+    last_success_at = DateTimeField(null=True)
+    created_at = DateTimeField(default=datetime.now)
+
 def init_db():
     db.connect()
-    db.create_tables([Publication, FileWorkflow])
+    db.create_tables([Publication, FileWorkflow, Setting, MlolCredential])
     if 'paused' not in [c.name for c in db.get_columns('fileworkflow')]:
         db.execute_sql('ALTER TABLE fileworkflow ADD COLUMN paused INTEGER NOT NULL DEFAULT 0')
     

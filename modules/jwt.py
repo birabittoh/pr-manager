@@ -9,7 +9,7 @@ from threading import Lock
 from playwright.sync_api import Page, Response, TimeoutError, sync_playwright
 import requests
 
-from modules import config
+from modules import config, settings
 from modules.notify import notify_admin
 
 logger = logging.getLogger(__name__)
@@ -103,7 +103,11 @@ def _config_page(page: Page):
     page.set_viewport_size(viewport_size=window_size)
     page.set_default_timeout(config.CHROMIUM_TIMEOUT)
 
-def _perform_mlol_login(page: Page, username: str, password: str, chromium: Chromium):
+class MlolLoginError(Exception):
+    """MLOL rejected this credential (wrong or expired card): it must not be retried as-is."""
+
+
+def _perform_mlol_login(page: Page, username: str, password: str):
     logger.debug("Logging into MLOL...")
     page.click("#mainmenu button:has-text('Accedi')", timeout=config.CHROMIUM_TIMEOUT)
     page.fill("input[name='Username']", username, timeout=config.CHROMIUM_TIMEOUT)
@@ -114,13 +118,7 @@ def _perform_mlol_login(page: Page, username: str, password: str, chromium: Chro
     try:
         warning_failed_login = (page.text_content(".page-title") or "").lower()
         if "avviso" in warning_failed_login:
-            chromium.clean()
-            notify_admin(
-                "MLOL login failed — please check your MLOL credentials. "
-                "Downloads cannot proceed until this is fixed.",
-                dedupe_key="mlol-login-failed",
-            )
-            sys.exit("Login failed, please check your MLOL credentials!")
+            raise MlolLoginError("MLOL rejected the login (wrong or expired card)")
     except TimeoutError:
         pass
 
@@ -174,25 +172,20 @@ def _dismiss_mlol_modal(page: Page):
             return
 
 
-def _get_jwt_logic() -> tuple[str, datetime.datetime]:
-    """Return JWT token captured from PressReader GetPageKeys request."""
-    if not config.MLOL_USERNAME or not config.MLOL_PASSWORD:
-        notify_admin(
-            "MLOL credentials are not set (MLOL_USERNAME / MLOL_PASSWORD). "
-            "The service cannot authenticate and needs manual intervention.",
-            dedupe_key="mlol-credentials-missing",
-        )
-        sys.exit("MLOL credentials are not set in environment variables!")
+def _login_and_capture(cred) -> tuple[str, datetime.datetime]:
+    """Log into MLOL with one credential and return the PressReader JWT and its expiry.
 
+    Raises MlolLoginError when MLOL rejects the credential.
+    """
     chromium = Chromium.get_chromium()
     chromium.context.on("page", _config_page)
     chromium.context.new_page()
 
     try:
-        logger.debug("Visiting MLOL...")
+        logger.debug("Visiting MLOL (%s, user %s)...", cred.website, cred.username)
         page = chromium.context.pages[0]
-        chromium.visit_site(page, config.MLOL_WEBSITE)  # entrypoint
-        _perform_mlol_login(page, config.MLOL_USERNAME, config.MLOL_PASSWORD, chromium)
+        chromium.visit_site(page, cred.website)  # entrypoint
+        _perform_mlol_login(page, cred.username, cred.password)
         _dismiss_mlol_modal(page)
         auth_info = _get_auth_info(page, chromium)
 
@@ -219,6 +212,44 @@ def _get_jwt_logic() -> tuple[str, datetime.datetime]:
 
     finally:
         chromium.clean()
+
+
+def _get_jwt_logic() -> tuple[str, datetime.datetime]:
+    """Return a JWT, trying the stored MLOL credentials in order.
+
+    A credential MLOL rejects is marked invalid (and skipped from then on) before the next
+    one is tried. Other failures (site down, page changed) don't invalidate anything.
+    """
+    creds = settings.active_mlol_credentials()
+    if not creds:
+        notify_admin(
+            "No usable MLOL credentials: none is configured, or all of them were rejected by MLOL. "
+            "Add or fix one in Settings; downloads are blocked until then.",
+            dedupe_key="mlol-credentials-missing",
+        )
+        raise RuntimeError("No usable MLOL credentials (add one in Settings)")
+
+    for cred in creds:
+        try:
+            token, expiry = _login_and_capture(cred)
+        except MlolLoginError as e:
+            logger.error("MLOL credential #%s (%s) rejected: %s", cred.id, cred.username, e)
+            settings.mark_mlol_invalid(cred.id, str(e))
+            notify_admin(
+                f"MLOL credential '{cred.username}' ({cred.website}) was rejected and has been "
+                "invalidated. The next credential, if any, is tried; fix or replace it in Settings.",
+                dedupe_key=f"mlol-credential-invalid-{cred.id}",
+            )
+            continue
+        settings.mark_mlol_success(cred.id)
+        return token, expiry
+
+    notify_admin(
+        "All MLOL credentials were rejected by MLOL. Add a valid one in Settings; "
+        "downloads are blocked until then.",
+        dedupe_key="mlol-credentials-missing",
+    )
+    raise RuntimeError("All MLOL credentials were rejected (add a valid one in Settings)")
 
 def get_jwt() -> str:
     """
@@ -262,6 +293,13 @@ def get_jwt() -> str:
 
         logger.info("JWT retrieved and cached successfully")
         return _jwt_cache
+
+def reset_login_backoff():
+    """Allow an immediate login attempt (e.g. after the credentials were edited in the UI)."""
+    global _jwt_retry_after
+    with _jwt_lock:
+        _jwt_retry_after = 0.0
+
 
 def invalidate_jwt():
     """Invalidate cached JWT"""

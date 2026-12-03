@@ -1,6 +1,6 @@
 import logging
 import os
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 import asyncio
 from typing import AsyncGenerator
@@ -8,7 +8,8 @@ from typing import AsyncGenerator
 from modules.database import db, Publication, FileWorkflow
 from modules.utils import get_filename, guess_fw_key
 from modules.telegram import download_file_from_telegram
-from modules import config
+from modules import config, settings
+from modules import jwt as jwt_module
 from modules.logging_setup import CATEGORIES
 
 from fastapi import FastAPI, HTTPException, Query
@@ -62,6 +63,25 @@ class PublicationCreate(BaseModel):
     max_scale: int
     language: str
 
+class SettingsUpdate(BaseModel):
+    values: dict[str, str | None] = {}
+    # Secret settings to erase (a blank secret in `values` means keep the current one)
+    clear: list[str] = []
+
+class MlolCredentialCreate(BaseModel):
+    website: str
+    username: str
+    password: str
+
+class MlolCredentialUpdate(BaseModel):
+    website: str | None = None
+    username: str | None = None
+    password: str | None = None  # blank/omitted = keep
+    invalid: bool | None = None
+
+class MlolCredentialMove(BaseModel):
+    direction: str
+
 class ManualDownload(BaseModel):
     publication_name: str
     dates: list[str]
@@ -77,17 +97,17 @@ async def root():
 async def health():
     """Health check endpoint"""
     now = datetime.now()
-    hour, minute = map(int, config.SCHEDULER_TIME.split(":"))
+    hour, minute = map(int, settings.scheduler_time().split(":"))
     next_check_time = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
     if next_check_time <= now:
-        next_check_time = next_check_time.replace(day=now.day + 1)
+        next_check_time += timedelta(days=1)
     next_check_in_seconds = (next_check_time - now).total_seconds()
     return {"status": "ok", "timestamp": datetime.now().isoformat(), "next_check_in_seconds": next_check_in_seconds}
 
 @app.post("/api/check")
 async def force_check():
     """Force an immediate check for new publications"""
-    new_issues = find_new_issues(config.THRESHOLD_DATE)
+    new_issues = find_new_issues(settings.threshold_date())
     try:
         return [model_to_dict(item) for item in new_issues]
     except Exception:
@@ -292,6 +312,82 @@ async def get_downloaded_file(publication_name: str, date_str: str):
     except Exception as e:
         logger.error(f"Unexpected error downloading file: {e}")
         raise HTTPException(status_code=500, detail="Failed to download file from Telegram")
+
+def _credential_dict(c) -> dict:
+    """Credential for the UI: the password is never sent back."""
+    return {
+        "id": c.id,
+        "website": c.website,
+        "username": c.username,
+        "position": c.position,
+        "invalid": c.invalid,
+        "invalid_reason": c.invalid_reason,
+        "invalidated_at": c.invalidated_at.isoformat() if c.invalidated_at else None,
+        "last_success_at": c.last_success_at.isoformat() if c.last_success_at else None,
+    }
+
+
+@app.get("/api/settings")
+async def get_settings():
+    """Editable settings. Secrets are reported only as set / not set."""
+    return {**settings.snapshot(), "default_mlol_website": config.MLOL_WEBSITE}
+
+
+@app.put("/api/settings")
+async def put_settings(update: SettingsUpdate):
+    try:
+        settings.update(update.values, update.clear)
+    except settings.SettingsError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return settings.snapshot()
+
+
+@app.get("/api/mlol-credentials")
+async def list_mlol_credentials():
+    return [_credential_dict(c) for c in settings.list_mlol_credentials()]
+
+
+@app.post("/api/mlol-credentials")
+async def create_mlol_credential(body: MlolCredentialCreate):
+    try:
+        cred = settings.add_mlol_credential(body.website, body.username, body.password)
+    except settings.SettingsError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    jwt_module.reset_login_backoff()
+    return _credential_dict(cred)
+
+
+@app.patch("/api/mlol-credentials/{cred_id}")
+async def update_mlol_credential(cred_id: int, body: MlolCredentialUpdate):
+    try:
+        found = settings.update_mlol_credential(
+            cred_id, body.website, body.username, body.password, body.invalid
+        )
+    except settings.SettingsError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    if not found:
+        raise HTTPException(status_code=404, detail="Credential not found")
+    jwt_module.reset_login_backoff()
+    return {"status": "updated"}
+
+
+@app.post("/api/mlol-credentials/{cred_id}/move")
+async def move_mlol_credential(cred_id: int, body: MlolCredentialMove):
+    try:
+        found = settings.move_mlol_credential(cred_id, body.direction)
+    except settings.SettingsError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    if not found:
+        raise HTTPException(status_code=404, detail="Credential not found")
+    return {"status": "moved"}
+
+
+@app.delete("/api/mlol-credentials/{cred_id}")
+async def delete_mlol_credential(cred_id: int):
+    if not settings.delete_mlol_credential(cred_id):
+        raise HTTPException(status_code=404, detail="Credential not found")
+    return {"status": "deleted"}
+
 
 @app.get("/api/threads")
 async def get_threads():

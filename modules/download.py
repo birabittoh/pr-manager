@@ -5,7 +5,7 @@ import time
 
 import requests
 
-from modules import config
+from modules import config, settings
 from modules.jwt import authorized_request
 from modules.jwt_quick import unauthorized_request
 from modules.notify import notify_admin
@@ -34,7 +34,8 @@ def _download_image(issue_number: str, scale: int, page_number: int, key: str, i
     current_scale = scale
     retries = 0
     
-    while current_scale >= config.MIN_SCALE:
+    min_scale = settings.min_scale()
+    while current_scale >= min_scale:
         params = {
             "file": issue_number,
             "page": page_number,

@@ -13,10 +13,14 @@ A multithreaded Python application for downloading, OCR processing, and uploadin
    python -m playwright install --with-deps chromium
    ```
 
-2. Set your credentials in `.env`:
+2. Create your `.env`:
    ```bash
    cp .env.example .env
    ```
+   The MLOL credentials, the Telegram settings, `THRESHOLD_DATE`, `SCHEDULER_TIME` and
+   `MIN_SCALE` are managed from the **Settings** page of the UI and stored in the database.
+   On the first start, any of these values found in `.env` are imported into the database;
+   after that, `.env` is ignored for them and changes must be made in Settings.
 
 3. Create a Telegram session file:
    ```bash

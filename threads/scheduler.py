@@ -6,7 +6,7 @@ from datetime import datetime
 from modules.database import db, Publication, FileWorkflow
 from modules.download import get_issue_info
 from modules.utils import date_format, get_fw_date
-from modules import config
+from modules import settings
 
 import schedule
 
@@ -76,22 +76,38 @@ class SchedulerThread(threading.Thread):
         self.status = "waiting"
         self.last_heartbeat = time.monotonic()
 
-        threshold_date = config.THRESHOLD_DATE
-        scheduler_time = config.SCHEDULER_TIME
+        self._schedule = schedule.Scheduler()
+        self._scheduled_time: str | None = None
+        self._sync_schedule()
 
-        def job_wrapper():
-            self.status = "running"
-            try:
-                find_new_issues(threshold_date)
-            finally:
-                self.status = "waiting"
+    def _job(self):
+        self.status = "running"
+        try:
+            # Read at run time so a changed threshold applies without a restart
+            find_new_issues(settings.threshold_date())
+        finally:
+            self.status = "waiting"
 
-        schedule.every().day.at(scheduler_time).do(job_wrapper)
-    
+    def _sync_schedule(self):
+        """(Re)create the daily job when SCHEDULER_TIME changed in Settings."""
+        wanted = settings.scheduler_time()
+        if wanted == self._scheduled_time:
+            return
+        self._schedule.clear()
+        try:
+            self._schedule.every().day.at(wanted).do(self._job)
+        except Exception as e:
+            logger.error(f"Invalid SCHEDULER_TIME {wanted!r}: {e}")
+            self._scheduled_time = wanted  # don't retry (and log) every second
+            return
+        logger.info(f"Daily check scheduled at {wanted}")
+        self._scheduled_time = wanted
+
     def run(self):
         logger.info("Scheduler thread running")
 
         while True:
             self.last_heartbeat = time.monotonic()
-            schedule.run_pending()
+            self._sync_schedule()
+            self._schedule.run_pending()
             time.sleep(SCHEDULER_DELAY)

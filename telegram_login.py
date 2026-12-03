@@ -16,7 +16,7 @@ from telethon.sessions import StringSession
 from telethon.errors import SessionPasswordNeededError
 from dotenv import load_dotenv
 load_dotenv()
-from modules import config
+from modules import config, settings
 import os
 
 logging.basicConfig(level=logging.INFO)
@@ -30,12 +30,12 @@ async def create_session(phone_override: str | None = None):
             return 0
         os.remove(config.TELEGRAM_SESSION)
 
-    if config.TELEGRAM_API_ID is None or config.TELEGRAM_API_HASH is None:
-        logger.error("TELEGRAM_API_ID and TELEGRAM_API_HASH must be set in environment or .env")
+    if settings.telegram_api_id() is None or settings.telegram_api_hash() is None:
+        logger.error("TELEGRAM_API_ID and TELEGRAM_API_HASH must be set in Settings (or .env)")
         return 2
 
-    api_id = config.TELEGRAM_API_ID
-    api_hash = config.TELEGRAM_API_HASH
+    api_id = settings.telegram_api_id()
+    api_hash = settings.telegram_api_hash()
     session_path = config.TELEGRAM_SESSION
 
     phone = input("Enter your phone number (with country code): ").strip()

@@ -68,6 +68,13 @@
                     </svg>
                     Logs
                 </button>
+                <button onclick="showSection('settings')" id="nav-settings" class="w-full flex items-center px-4 py-2 text-sm font-medium rounded-lg text-slate-400 hover:bg-slate-800 hover:text-white group">
+                    <svg class="mr-3 h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                    </svg>
+                    Settings
+                </button>
             </nav>
 
             <!-- Thread Status Section -->
@@ -175,6 +182,81 @@
                     <div id="log-columns" class="flex gap-3 overflow-x-auto" style="height: calc(100vh - 120px);">
                         <!-- columns injected by JS -->
                     </div>
+                </section>
+
+                <!-- Settings Section -->
+                <section id="section-settings" class="hidden max-w-3xl space-y-8">
+                    <!-- MLOL credentials -->
+                    <div class="bg-slate-900 border border-slate-800 rounded-xl">
+                        <div class="px-6 py-4 border-b border-slate-800 flex justify-between items-start gap-4">
+                            <div>
+                                <h3 class="text-lg font-semibold text-white">MLOL credentials</h3>
+                                <p class="text-xs text-slate-500 mt-1">Tried in the order shown. A credential that MLOL rejects (e.g. an expired card) is marked invalid and skipped until you edit or re-enable it.</p>
+                            </div>
+                            <button onclick="showMlolCredentialForm()" class="shrink-0 inline-flex items-center px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-md text-sm font-medium">Add</button>
+                        </div>
+                        <ul id="mlolCredentialsList" class="divide-y divide-slate-800"></ul>
+                        <p id="mlolCredentialsEmpty" class="hidden px-6 py-6 text-sm text-slate-500">No credentials yet. Downloads cannot log in to MLOL until one is added.</p>
+                    </div>
+
+                    <!-- Telegram -->
+                    <form id="telegramSettingsForm" onsubmit="saveSettings(event, 'telegram')" class="bg-slate-900 border border-slate-800 rounded-xl">
+                        <div class="px-6 py-4 border-b border-slate-800">
+                            <h3 class="text-lg font-semibold text-white">Telegram</h3>
+                            <p class="text-xs text-slate-500 mt-1">The API ID/hash and channel are used to upload and fetch files; the bot token and chat ID to alert you about errors. Secrets are never shown: leave a secret blank to keep it.</p>
+                        </div>
+                        <div class="p-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                            <div>
+                                <label class="block text-sm font-medium text-slate-400 mb-1" for="set-TELEGRAM_API_ID">API ID</label>
+                                <input type="text" inputmode="numeric" id="set-TELEGRAM_API_ID" autocomplete="off" class="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-md text-slate-200 focus:ring-blue-500 focus:border-blue-500 outline-none">
+                            </div>
+                            <div>
+                                <label class="block text-sm font-medium text-slate-400 mb-1" for="set-TELEGRAM_API_HASH">API hash</label>
+                                <input type="password" id="set-TELEGRAM_API_HASH" autocomplete="new-password" class="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-md text-slate-200 focus:ring-blue-500 focus:border-blue-500 outline-none">
+                            </div>
+                            <div class="sm:col-span-2">
+                                <label class="block text-sm font-medium text-slate-400 mb-1" for="set-TELEGRAM_CHANNEL">Channel</label>
+                                <input type="text" id="set-TELEGRAM_CHANNEL" autocomplete="off" placeholder="username or -100..." class="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-md text-slate-200 focus:ring-blue-500 focus:border-blue-500 outline-none">
+                            </div>
+                            <div>
+                                <label class="block text-sm font-medium text-slate-400 mb-1" for="set-TELEGRAM_BOT_TOKEN">Bot token</label>
+                                <input type="password" id="set-TELEGRAM_BOT_TOKEN" autocomplete="new-password" class="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-md text-slate-200 focus:ring-blue-500 focus:border-blue-500 outline-none">
+                            </div>
+                            <div>
+                                <label class="block text-sm font-medium text-slate-400 mb-1" for="set-TELEGRAM_CHAT_ID">Chat ID</label>
+                                <input type="text" id="set-TELEGRAM_CHAT_ID" autocomplete="off" class="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-md text-slate-200 focus:ring-blue-500 focus:border-blue-500 outline-none">
+                            </div>
+                        </div>
+                        <div class="px-6 py-4 border-t border-slate-800 flex justify-end">
+                            <button type="submit" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-md text-sm font-medium">Save Telegram</button>
+                        </div>
+                    </form>
+
+                    <!-- Scheduling and download -->
+                    <form id="generalSettingsForm" onsubmit="saveSettings(event, 'general')" class="bg-slate-900 border border-slate-800 rounded-xl">
+                        <div class="px-6 py-4 border-b border-slate-800">
+                            <h3 class="text-lg font-semibold text-white">Scheduling and download</h3>
+                        </div>
+                        <div class="p-6 grid grid-cols-1 sm:grid-cols-3 gap-4">
+                            <div>
+                                <label class="block text-sm font-medium text-slate-400 mb-1" for="set-THRESHOLD_DATE">Threshold date</label>
+                                <input type="date" id="set-THRESHOLD_DATE" required class="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-md text-slate-200 focus:ring-blue-500 focus:border-blue-500 outline-none">
+                                <p class="text-[11px] text-slate-500 mt-1">Issues older than this are ignored.</p>
+                            </div>
+                            <div>
+                                <label class="block text-sm font-medium text-slate-400 mb-1" for="set-SCHEDULER_TIME">Daily check time</label>
+                                <input type="time" id="set-SCHEDULER_TIME" required class="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-md text-slate-200 focus:ring-blue-500 focus:border-blue-500 outline-none">
+                            </div>
+                            <div>
+                                <label class="block text-sm font-medium text-slate-400 mb-1" for="set-MIN_SCALE">Minimum scale</label>
+                                <input type="number" id="set-MIN_SCALE" required min="1" class="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-md text-slate-200 focus:ring-blue-500 focus:border-blue-500 outline-none">
+                                <p class="text-[11px] text-slate-500 mt-1">Lowest image scale tried on 403.</p>
+                            </div>
+                        </div>
+                        <div class="px-6 py-4 border-t border-slate-800 flex justify-end">
+                            <button type="submit" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-md text-sm font-medium">Save</button>
+                        </div>
+                    </form>
                 </section>
 
                 <!-- Publications Section -->
@@ -327,6 +409,41 @@
                 <div class="pt-4 flex justify-end space-x-3">
                     <button type="button" onclick="closeModal('modal-manual-download')" class="px-4 py-2 text-sm font-medium text-slate-400 hover:text-white">Cancel</button>
                     <button type="submit" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-md text-sm font-medium">Download</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- MLOL Credential Modal (add / edit) -->
+    <div id="modal-mlol-credential" class="modal fixed inset-0 z-50 flex items-center justify-center opacity-0 pointer-events-none transition-opacity duration-300">
+        <div class="modal-overlay absolute inset-0 bg-slate-950/80 backdrop-blur-sm"></div>
+        <div class="modal-container bg-slate-900 w-full max-w-md mx-auto rounded-xl shadow-2xl z-50 overflow-hidden border border-slate-800">
+            <div class="px-6 py-4 border-b border-slate-800 flex justify-between items-center">
+                <h3 id="mlolModalTitle" class="text-lg font-semibold text-white">Add MLOL credential</h3>
+                <button onclick="closeModal('modal-mlol-credential')" class="text-slate-500 hover:text-slate-300">
+                    <svg class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+                    </svg>
+                </button>
+            </div>
+            <form onsubmit="saveMlolCredential(event)" class="p-6 space-y-4">
+                <input type="hidden" id="mlolCredId">
+                <div>
+                    <label class="block text-sm font-medium text-slate-400 mb-1" for="mlolWebsite">Website</label>
+                    <input type="url" id="mlolWebsite" required placeholder="https://bibliotu.medialibrary.it" class="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-md text-slate-200 focus:ring-blue-500 focus:border-blue-500 outline-none">
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-slate-400 mb-1" for="mlolUsername">Username</label>
+                    <input type="text" id="mlolUsername" required autocomplete="off" class="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-md text-slate-200 focus:ring-blue-500 focus:border-blue-500 outline-none">
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-slate-400 mb-1" for="mlolPassword">Password</label>
+                    <input type="password" id="mlolPassword" autocomplete="new-password" class="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-md text-slate-200 focus:ring-blue-500 focus:border-blue-500 outline-none">
+                    <p id="mlolPasswordHint" class="hidden text-[11px] text-slate-500 mt-1">Leave blank to keep the current password. Saving makes the credential usable again.</p>
+                </div>
+                <div class="pt-4 flex justify-end space-x-3">
+                    <button type="button" onclick="closeModal('modal-mlol-credential')" class="px-4 py-2 text-sm font-medium text-slate-400 hover:text-white">Cancel</button>
+                    <button type="submit" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-md text-sm font-medium">Save</button>
                 </div>
             </form>
         </div>

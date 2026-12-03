@@ -5,7 +5,7 @@ from pathlib import Path
 from datetime import datetime
 import asyncio
 
-from modules import config
+from modules import config, settings
 from modules.database import Publication, db, FileWorkflow
 from modules.utils import get_caption, split_filename, thumbnail_suffix
 from modules.telegram import get_telegram_credentials, create_telegram_client
@@ -25,10 +25,29 @@ class TelegramUploaderThread(threading.Thread):
         self.status = "waiting"
         self.last_heartbeat = time.monotonic()
 
-        self.api_id, self.api_hash, self.channel = get_telegram_credentials()
         self.client: TelegramClient | None = None
+        self._client_creds: tuple | None = None
         self.loop = asyncio.new_event_loop()
         
+    @property
+    def channel(self):
+        """Read at use time so a channel changed in Settings applies immediately."""
+        return get_telegram_credentials()[2]
+
+    def _drop_client_if_credentials_changed(self):
+        """The client is built from api_id/api_hash: reconnect when they change in Settings."""
+        if self.client is None:
+            return
+        current = (settings.telegram_api_id(), settings.telegram_api_hash())
+        if current == self._client_creds:
+            return
+        logger.info("Telegram API credentials changed, reconnecting uploader client")
+        try:
+            self.loop.run_until_complete(self.client.disconnect())
+        except Exception as e:
+            logger.warning(f"Error disconnecting Telegram client: {e}")
+        self.client = None
+
     def setup_client(self):
         """Setup Telegram client without interactive prompts.
         The session must be created beforehand using the telegram_login.py helper.
@@ -43,6 +62,7 @@ class TelegramUploaderThread(threading.Thread):
                 raise
 
         try:
+            self._client_creds = (settings.telegram_api_id(), settings.telegram_api_hash())
             self.client = self.loop.run_until_complete(async_setup())
             if self.client is None:
                 return False
@@ -142,6 +162,7 @@ class TelegramUploaderThread(threading.Thread):
             while True:
                 try:
                     self.last_heartbeat = time.monotonic()
+                    self._drop_client_if_credentials_changed()
                     # (Re-)connect client if not already connected
                     if self.client is None:
                         if not self.setup_client():

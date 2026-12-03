@@ -2,20 +2,19 @@ import logging
 from pathlib import Path
 from telethon import TelegramClient
 from telethon.sessions import StringSession
-from modules import config
+from modules import config, settings
 
 logger = logging.getLogger(__name__)
 
 def get_telegram_credentials():
     """Get and validate Telegram credentials from config"""
-    api_id = config.TELEGRAM_API_ID
-    api_hash = config.TELEGRAM_API_HASH
-    channel = config.TELEGRAM_CHANNEL
+    api_id = settings.telegram_api_id()
+    api_hash = settings.telegram_api_hash()
+    channel = settings.telegram_channel()
 
     if api_id is None or api_hash is None or channel is None:
         raise ValueError(
-            "TELEGRAM_API_ID, TELEGRAM_API_HASH, and TELEGRAM_CHANNEL "
-            "environment variables must be set"
+            "Telegram API ID, API hash and channel must be set in Settings"
         )
 
     # Ensure api_id is int
