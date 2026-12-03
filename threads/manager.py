@@ -116,12 +116,13 @@ class ThreadManager:
                                     f"{age:.0f}s (threshold {config.HEARTBEAT_TIMEOUT}s). "
                                     "It is alive but not making progress."
                                 )
-                                notify_admin(
-                                    f"Thread '{name}' appears stuck (no heartbeat for "
-                                    f"{age:.0f}s). It is alive but not making progress and may "
-                                    "need a service restart.",
-                                    dedupe_key=f"stuck:{name}",
-                                )
+                                if age > config.STUCK_NOTIFY_TIMEOUT:
+                                    notify_admin(
+                                        f"Thread '{name}' appears stuck (no heartbeat for "
+                                        f"{age:.0f}s). It is alive but not making progress and may "
+                                        "need a service restart.",
+                                        dedupe_key=f"stuck:{name}",
+                                    )
                             self._backoff[name] = BACKOFF_INITIAL
                             self._failures[name] = 0
                             continue

@@ -79,6 +79,9 @@ HEADLESS: bool = _get_bool("HEADLESS", True)
 # Network / watchdog
 REQUEST_TIMEOUT: int = _get_int("REQUEST_TIMEOUT", 30) or 30
 HEARTBEAT_TIMEOUT: int = _get_int("HEARTBEAT_TIMEOUT", 600) or 600
+# A thread without heartbeat for this long triggers the admin alert. Kept well above
+# HEARTBEAT_TIMEOUT because a single long OCR run legitimately goes quiet for a while.
+STUCK_NOTIFY_TIMEOUT: int = _get_int("STUCK_NOTIFY_TIMEOUT", 3600) or 3600
 # Seconds to wait before retrying the browser login after it fails.
 JWT_FAILURE_COOLDOWN: int = _get_int("JWT_FAILURE_COOLDOWN", 900) or 900
 # Minimum seconds between JWT refreshes triggered by a 403 (e.g. renewed MLOL card).
@@ -118,4 +121,5 @@ __all__ = [
     "JWT_FAILURE_COOLDOWN",
     "JWT_FORBIDDEN_REFRESH_COOLDOWN",
     "HEARTBEAT_TIMEOUT",
+    "STUCK_NOTIFY_TIMEOUT",
 ]
