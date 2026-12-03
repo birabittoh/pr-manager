@@ -603,21 +603,28 @@ function _appendLogLine(category, line) {
     _bufferPush(category, line);
     const pre = document.getElementById(`log-pre-${category}`);
     if (!pre) return;
-    pre.appendChild(_renderLineSpan(line));
+    // Newest first: insert at the top. If the reader has scrolled down to older lines,
+    // shift the scroll by the added height so the view doesn't jump.
+    const atTop = pre.scrollTop < 40;
+    const before = pre.scrollHeight;
+    pre.insertBefore(_renderLineSpan(line), pre.firstChild);
     while (pre.children.length > LOG_BUFFER_MAX) {
-        pre.removeChild(pre.firstChild);
+        pre.removeChild(pre.lastChild);
     }
-    if (pre.scrollHeight - pre.scrollTop - pre.clientHeight < 40) {
-        pre.scrollTop = pre.scrollHeight;
+    if (!atTop) {
+        pre.scrollTop += pre.scrollHeight - before;
     }
 }
 
 function _renderBufferInto(pre, category) {
+    // The buffer is chronological; the column shows newest first.
     const buf = logBuffers[category] || [];
     const frag = document.createDocumentFragment();
-    buf.forEach(line => frag.appendChild(_renderLineSpan(line)));
+    for (let i = buf.length - 1; i >= 0; i--) {
+        frag.appendChild(_renderLineSpan(buf[i]));
+    }
     pre.appendChild(frag);
-    pre.scrollTop = pre.scrollHeight;
+    pre.scrollTop = 0;
 }
 
 function _buildLogColumn(category) {
