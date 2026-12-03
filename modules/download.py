@@ -6,6 +6,7 @@ import time
 import requests
 
 from modules import config, settings
+from modules.database import db, FileWorkflow
 from modules.jwt import authorized_request
 from modules.jwt_quick import unauthorized_request
 from modules.notify import notify_admin
@@ -111,6 +112,35 @@ def _record_page_keys_result(ok: bool, reason: str = "") -> None:
         )
 
 
+def _token_is_entitled(jwt: str) -> bool | None:
+    """Can this JWT fetch page keys of the most recent issue we already uploaded?
+
+    False means PressReader refuses the session itself (e.g. expired library card), as opposed
+    to refusing one particular issue. None means we can't tell.
+    """
+    try:
+        db.connect(reuse_if_open=True)
+        fw = (FileWorkflow.select()
+              .where(FileWorkflow.uploaded == True)
+              .order_by(FileWorkflow.updated_at.desc())
+              .first())
+        db.close()
+        if fw is None:
+            return None
+        response = requests.get(
+            PRESSREADER_BASE_URL + GET_PAGE_KEYS_ENDPOINT,
+            headers={"Authorization": f"Bearer {jwt}"},
+            params={"issue": str(fw.key), "pageNumber": "0", "preview": "false"},
+            timeout=(config.REQUEST_TIMEOUT, config.REQUEST_TIMEOUT),
+        )
+        if response.status_code == 403:
+            return False
+        return True if response.ok else None
+    except Exception as e:
+        logger.warning(f"Entitlement check failed: {e}")
+        return None
+
+
 def get_page_keys(issue_key: str) -> tuple[list[dict[str,str]], int]:
     """Get page keys for an issue"""
     url = PRESSREADER_BASE_URL + GET_PAGE_KEYS_ENDPOINT
@@ -121,7 +151,7 @@ def get_page_keys(issue_key: str) -> tuple[list[dict[str,str]], int]:
     }
     
     try:
-        response = authorized_request(url, params)
+        response = authorized_request(url, params, entitlement_check=_token_is_entitled)
             
         if not response.ok:
             logger.error(f"Error in request: {response.status_code}")

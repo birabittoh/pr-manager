@@ -24,6 +24,9 @@ _jwt_retry_after = 0.0
 # A 403 can mean the library card behind the JWT expired (the token itself still looks valid),
 # but also a genuinely forbidden issue. Re-login on 403 at most once per cooldown.
 _last_forbidden_refresh = float("-inf")
+# Id of the MLOL credential that produced the cached JWT; None if the token was loaded
+# from the cache file (we then don't know which credential it belongs to).
+_jwt_cred_id: int | None = None
 
 
 class Chromium(object):
@@ -214,7 +217,7 @@ def _login_and_capture(cred) -> tuple[str, datetime.datetime]:
         chromium.clean()
 
 
-def _get_jwt_logic() -> tuple[str, datetime.datetime]:
+def _get_jwt_logic() -> tuple[str, datetime.datetime, int]:
     """Return a JWT, trying the stored MLOL credentials in order.
 
     A credential MLOL rejects is marked invalid (and skipped from then on) before the next
@@ -242,7 +245,7 @@ def _get_jwt_logic() -> tuple[str, datetime.datetime]:
             )
             continue
         settings.mark_mlol_success(cred.id)
-        return token, expiry
+        return token, expiry, cred.id
 
     notify_admin(
         "All MLOL credentials were rejected by MLOL. Add a valid one in Settings; "
@@ -256,7 +259,7 @@ def get_jwt() -> str:
     Thread-safe JWT retrieval function.
     Caches the JWT to avoid multiple retrievals.
     """
-    global _jwt_cache, _jwt_retry_after
+    global _jwt_cache, _jwt_retry_after, _jwt_cred_id
     
     with _jwt_lock:
         if _jwt_cache is not None:
@@ -279,7 +282,7 @@ def get_jwt() -> str:
 
         logger.info("Retrieving new JWT...")
         try:
-            _jwt_cache, _ = _get_jwt_logic()
+            _jwt_cache, _, _jwt_cred_id = _get_jwt_logic()
         except BaseException:
             # BaseException: the known-bad paths in _get_jwt_logic call sys.exit().
             _jwt_retry_after = time.monotonic() + config.JWT_FAILURE_COOLDOWN
@@ -296,16 +299,18 @@ def get_jwt() -> str:
 
 def reset_login_backoff():
     """Allow an immediate login attempt (e.g. after the credentials were edited in the UI)."""
-    global _jwt_retry_after
+    global _jwt_retry_after, _last_forbidden_refresh
     with _jwt_lock:
         _jwt_retry_after = 0.0
+        _last_forbidden_refresh = float("-inf")
 
 
 def invalidate_jwt():
     """Invalidate cached JWT"""
-    global _jwt_cache
+    global _jwt_cache, _jwt_cred_id
     with _jwt_lock:
         _jwt_cache = None
+        _jwt_cred_id = None
 
         # remove cached file
         if _jwt_file.exists():
@@ -325,11 +330,29 @@ def _should_refresh_on_forbidden() -> bool:
         return True
 
 
-def authorized_request(url: str, params: dict[str,str]) -> requests.Response:
+def _invalidate_current_credential(reason: str) -> None:
+    """Mark the credential behind the cached JWT invalid and drop the token."""
+    cred_id = _jwt_cred_id
+    if cred_id is not None:
+        settings.mark_mlol_invalid(cred_id, reason)
+        logger.error(f"MLOL credential #{cred_id} invalidated: {reason}")
+        notify_admin(
+            f"MLOL credential #{cred_id} was invalidated: {reason}. The next credential, if any, "
+            "is being tried; fix or replace it in Settings.",
+            dedupe_key=f"mlol-credential-invalid-{cred_id}",
+        )
+    invalidate_jwt()
+
+
+def authorized_request(url: str, params: dict[str, str], entitlement_check=None) -> requests.Response:
     """Make an authorized GET request with JWT.
 
-    Invalidates the JWT and retries once on 401 (expired token) and, rate-limited,
-    on 403 (e.g. the MLOL card behind a still-valid token expired and was renewed).
+    On 401 the JWT is invalidated and the request retried once. On 403 (rate-limited) a JWT loaded
+    from the cache file is replaced too, which picks up a card renewed behind a still-valid token.
+    If a *freshly obtained* JWT gets 403, the card may have expired: entitlement_check(jwt) must then say
+    whether that token can fetch a known-good issue (True / False / None if unknown). Only on False
+    is the credential behind the token invalidated and the next one tried; True or None means the
+    403 is specific to this request, so the credential is left alone.
     """
     jwt = get_jwt()
     headers = {
@@ -337,12 +360,32 @@ def authorized_request(url: str, params: dict[str,str]) -> requests.Response:
     }
     timeout = (config.REQUEST_TIMEOUT, config.REQUEST_TIMEOUT)
     response = requests.get(url, headers=headers, params=params, timeout=timeout)
-    if response.status_code == 401 or (response.status_code == 403 and _should_refresh_on_forbidden()):
-        logger.info(f"Got {response.status_code}, JWT expired or revoked: obtaining a new one...")
+    if response.status_code == 401:
+        logger.info("Got 401, JWT expired: obtaining a new one...")
         invalidate_jwt()
         jwt = get_jwt()
         headers["Authorization"] = f"Bearer {jwt}"
         response = requests.get(url, headers=headers, params=params, timeout=timeout)
+    elif response.status_code == 403 and _should_refresh_on_forbidden():
+        if _jwt_cred_id is None:
+            # Token loaded from the cache file: it may predate a renewed card, so log in again.
+            logger.info("Got 403 with a cached JWT: obtaining a new one...")
+            invalidate_jwt()
+            jwt = get_jwt()
+            headers["Authorization"] = f"Bearer {jwt}"
+            response = requests.get(url, headers=headers, params=params, timeout=timeout)
+
+        # Each pass invalidates one credential, and get_jwt() raises once none is left.
+        while response.status_code == 403 and _jwt_cred_id is not None and entitlement_check is not None:
+            if entitlement_check(jwt) is not False:
+                break
+            _invalidate_current_credential(
+                "PressReader refuses a freshly logged-in session even for a known-good issue "
+                "(card expired or without access)"
+            )
+            jwt = get_jwt()
+            headers["Authorization"] = f"Bearer {jwt}"
+            response = requests.get(url, headers=headers, params=params, timeout=timeout)
     return response
 
 
@@ -353,6 +396,6 @@ if __name__ == "__main__":
         datefmt="%Y-%m-%d %H:%M:%S",
     )
 
-    token, expiration = _get_jwt_logic()
+    token, expiration, _ = _get_jwt_logic()
     logging.info(f"JWT Token: {token}")
     logging.info(f"Expires at: {expiration}")
