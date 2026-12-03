@@ -3,18 +3,14 @@ from pathlib import Path
 import threading
 import time
 
-import requests
-
-from modules import config, settings
+from modules import config, http, settings
 from modules.database import db, FileWorkflow
-from modules.jwt import authorized_request
+from modules.jwt import authorized_request, is_cloudflare_block
 from modules.jwt_quick import unauthorized_request
 from modules.notify import notify_admin
 from modules.utils import get_fw_date
 
 logger = logging.getLogger(__name__)
-
-VALID_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:145.0) Gecko/20100101 Firefox/145.0"
 
 PRESSREADER_BASE_URL = "https://ingress.pressreader.com/services/"
 PRESSREADER_CDN_URL = "https://i.prcdn.co/img"
@@ -43,13 +39,11 @@ def _download_image(issue_number: str, scale: int, page_number: int, key: str, i
             "scale": str(current_scale),
             "ticket": key,
         }
-        
-        headers = { "User-Agent": VALID_USER_AGENT }
-        
+
         while retries < config.MAX_RETRIES:
             try:
                 logger.debug(f"GET {url}?{'&'.join(f'{k}={v}' for k,v in params.items())}")
-                response = requests.get(url, params=params, headers=headers, timeout=(config.REQUEST_TIMEOUT, config.REQUEST_TIMEOUT))
+                response = http.get(url, params=params, timeout=(config.REQUEST_TIMEOUT, config.REQUEST_TIMEOUT))
                 
                 if response.status_code == 500:
                     retries += 1
@@ -57,8 +51,17 @@ def _download_image(issue_number: str, scale: int, page_number: int, key: str, i
                     time.sleep(RETRY_DELAY)
                     continue
                     
+                if is_cloudflare_block(response):
+                    # Not a scale problem: every scale would be blocked the same way.
+                    logger.error(f"Image download for page {page_number} blocked by Cloudflare (403)")
+                    notify_admin(
+                        "PressReader's image CDN is blocking downloads (Cloudflare 403). "
+                        "Downloads stay blocked until this is resolved.",
+                        dedupe_key="pressreader-cdn-cloudflare-block",
+                    )
+                    return None
+
                 if response.status_code == 403:
-                    
                     current_scale -= config.SCALE_STEP
                     logger.warning(f"403 error for page {page_number}, retrying with lower scale: {current_scale}")
                     retries = 0
@@ -127,7 +130,7 @@ def _token_is_entitled(jwt: str) -> bool | None:
         db.close()
         if fw is None:
             return None
-        response = requests.get(
+        response = http.get(
             PRESSREADER_BASE_URL + GET_PAGE_KEYS_ENDPOINT,
             headers={"Authorization": f"Bearer {jwt}"},
             params={"issue": str(fw.key), "pageNumber": "0", "preview": "false"},

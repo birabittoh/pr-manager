@@ -7,9 +7,7 @@ import json
 from threading import Lock
 
 from playwright.sync_api import Page, Response, TimeoutError, sync_playwright
-import requests
-
-from modules import config, settings
+from modules import config, http, settings
 from modules.notify import notify_admin
 
 logger = logging.getLogger(__name__)
@@ -330,7 +328,7 @@ def _should_refresh_on_forbidden() -> bool:
         return True
 
 
-def is_cloudflare_block(response: requests.Response) -> bool:
+def is_cloudflare_block(response: http.Response) -> bool:
     """True if a 403 is a Cloudflare challenge/block page rather than an answer from the API.
 
     Such a block says nothing about the MLOL card, so it must never invalidate a credential.
@@ -356,7 +354,7 @@ def _invalidate_current_credential(reason: str) -> None:
     invalidate_jwt()
 
 
-def authorized_request(url: str, params: dict[str, str], entitlement_check=None) -> requests.Response:
+def authorized_request(url: str, params: dict[str, str], entitlement_check=None) -> http.Response:
     """Make an authorized GET request with JWT.
 
     On 401 the JWT is invalidated and the request retried once. On 403 (rate-limited) a JWT loaded
@@ -371,13 +369,13 @@ def authorized_request(url: str, params: dict[str, str], entitlement_check=None)
         "Authorization": f"Bearer {jwt}",
     }
     timeout = (config.REQUEST_TIMEOUT, config.REQUEST_TIMEOUT)
-    response = requests.get(url, headers=headers, params=params, timeout=timeout)
+    response = http.get(url, headers=headers, params=params, timeout=timeout)
     if response.status_code == 401:
         logger.info("Got 401, JWT expired: obtaining a new one...")
         invalidate_jwt()
         jwt = get_jwt()
         headers["Authorization"] = f"Bearer {jwt}"
-        response = requests.get(url, headers=headers, params=params, timeout=timeout)
+        response = http.get(url, headers=headers, params=params, timeout=timeout)
     elif response.status_code == 403 and is_cloudflare_block(response):
         # Not an auth problem: a new login or another card would be blocked the same way.
         logger.error("Request blocked by Cloudflare (403 'Attention Required'); not touching the credentials")
@@ -394,7 +392,7 @@ def authorized_request(url: str, params: dict[str, str], entitlement_check=None)
             invalidate_jwt()
             jwt = get_jwt()
             headers["Authorization"] = f"Bearer {jwt}"
-            response = requests.get(url, headers=headers, params=params, timeout=timeout)
+            response = http.get(url, headers=headers, params=params, timeout=timeout)
 
         # Credentials blamed below are only suspects: they are confirmed bad only if a later
         # one gets through. If nothing works, the cause is not the cards (site-wide block,
@@ -412,7 +410,7 @@ def authorized_request(url: str, params: dict[str, str], entitlement_check=None)
                 )
                 jwt = get_jwt()
                 headers["Authorization"] = f"Bearer {jwt}"
-                response = requests.get(url, headers=headers, params=params, timeout=timeout)
+                response = http.get(url, headers=headers, params=params, timeout=timeout)
         finally:
             if suspects and not response.ok:
                 logger.warning(
