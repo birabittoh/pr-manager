@@ -330,6 +330,18 @@ def _should_refresh_on_forbidden() -> bool:
         return True
 
 
+def is_cloudflare_block(response: requests.Response) -> bool:
+    """True if a 403 is a Cloudflare challenge/block page rather than an answer from the API.
+
+    Such a block says nothing about the MLOL card, so it must never invalidate a credential.
+    """
+    if response.status_code != 403:
+        return False
+    if "cloudflare" in (response.headers.get("server") or "").lower():
+        return True
+    return "Attention Required! | Cloudflare" in (response.text or "")[:2000]
+
+
 def _invalidate_current_credential(reason: str) -> None:
     """Mark the credential behind the cached JWT invalid and drop the token."""
     cred_id = _jwt_cred_id
@@ -366,6 +378,15 @@ def authorized_request(url: str, params: dict[str, str], entitlement_check=None)
         jwt = get_jwt()
         headers["Authorization"] = f"Bearer {jwt}"
         response = requests.get(url, headers=headers, params=params, timeout=timeout)
+    elif response.status_code == 403 and is_cloudflare_block(response):
+        # Not an auth problem: a new login or another card would be blocked the same way.
+        logger.error("Request blocked by Cloudflare (403 'Attention Required'); not touching the credentials")
+        notify_admin(
+            "PressReader's requests are being blocked by Cloudflare (403 'Attention Required'). "
+            "This is not a card problem: no credential was invalidated. Downloads stay blocked "
+            "until the block lifts.",
+            dedupe_key="pressreader-cloudflare-block",
+        )
     elif response.status_code == 403 and _should_refresh_on_forbidden():
         if _jwt_cred_id is None:
             # Token loaded from the cache file: it may predate a renewed card, so log in again.
@@ -375,17 +396,31 @@ def authorized_request(url: str, params: dict[str, str], entitlement_check=None)
             headers["Authorization"] = f"Bearer {jwt}"
             response = requests.get(url, headers=headers, params=params, timeout=timeout)
 
-        # Each pass invalidates one credential, and get_jwt() raises once none is left.
-        while response.status_code == 403 and _jwt_cred_id is not None and entitlement_check is not None:
-            if entitlement_check(jwt) is not False:
-                break
-            _invalidate_current_credential(
-                "PressReader refuses a freshly logged-in session even for a known-good issue "
-                "(card expired or without access)"
-            )
-            jwt = get_jwt()
-            headers["Authorization"] = f"Bearer {jwt}"
-            response = requests.get(url, headers=headers, params=params, timeout=timeout)
+        # Credentials blamed below are only suspects: they are confirmed bad only if a later
+        # one gets through. If nothing works, the cause is not the cards (site-wide block,
+        # PressReader outage...), so every suspect is restored.
+        suspects: list[int] = []
+        try:
+            while (response.status_code == 403 and _jwt_cred_id is not None
+                   and entitlement_check is not None and not is_cloudflare_block(response)):
+                if entitlement_check(jwt) is not False:
+                    break
+                suspects.append(_jwt_cred_id)
+                _invalidate_current_credential(
+                    "PressReader refuses a freshly logged-in session even for a known-good issue "
+                    "(card expired or without access)"
+                )
+                jwt = get_jwt()
+                headers["Authorization"] = f"Bearer {jwt}"
+                response = requests.get(url, headers=headers, params=params, timeout=timeout)
+        finally:
+            if suspects and not response.ok:
+                logger.warning(
+                    "No credential got through, so the cards are not to blame: restoring %s",
+                    suspects,
+                )
+                for cred_id in suspects:
+                    settings.update_mlol_credential(cred_id, invalid=False)
     return response
 
 
